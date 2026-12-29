@@ -145,19 +145,33 @@ final class TTBridge {
     // MARK: Hồ sơ & Danh sách
 
     func selfProfile() async throws -> DYUser {
-        let j = try await TTWeb.shared.request("/passport/web/account/info/", fromPage: "profile")
-        let data = j.obj("data") ?? j
-        let sec = data.str("sec_user_id", "secUid") ?? ""
-        let unique = data.str("username", "unique_id", "uniqueId") ?? ""
+        // Ưu tiên lấy dữ liệu đã nạp sẵn trong trang TikTok (nhanh, đủ avatar + uniqueId)
+        let hydrated = await TTWeb.shared.hydratedUser()
+        var sec = hydrated?.str("secUid", "sec_uid") ?? ""
+        var unique = hydrated?.str("uniqueId", "unique_id") ?? ""
+        var name = hydrated?.str("nickName", "nickname", "uniqueId") ?? ""
+        var avatar = hydrated?.url("avatarUri", "avatarThumb", "avatarMedium")
+        var uid = hydrated?.str("uid", "id") ?? ""
+
+        if sec.isEmpty || unique.isEmpty {
+            let j = try await TTWeb.shared.request("/passport/web/account/info/", fromPage: "profile", attempts: 1)
+            let data = j.obj("data") ?? j
+            if sec.isEmpty { sec = data.str("sec_user_id", "secUid") ?? "" }
+            if unique.isEmpty { unique = data.str("username", "unique_id", "uniqueId") ?? "" }
+            if name.isEmpty { name = data.str("screen_name", "nickname", "username") ?? "" }
+            if avatar == nil { avatar = data.url("avatar_url", "avatar_thumb") }
+            if uid.isEmpty { uid = data.str("user_id_str", "user_id") ?? "" }
+        }
         if !sec.isEmpty { selfSecCache = sec }
         if !unique.isEmpty { selfUniqueCache = unique }
-        if !sec.isEmpty || !unique.isEmpty, let detail = try? await userProfile(secUid: sec.isEmpty ? nil : sec, uniqueId: unique.isEmpty ? nil : unique) {
+        if !sec.isEmpty || !unique.isEmpty,
+           let detail = try? await userProfile(secUid: sec.isEmpty ? nil : sec, uniqueId: unique.isEmpty ? nil : unique) {
             return detail
         }
         guard !sec.isEmpty else { throw TTError.needsLogin }
-        return DYUser(name: data.str("screen_name", "nickname", "username") ?? "Tôi",
-                      avatar: data.url("avatar_url", "avatar_thumb"), signature: data.str("description") ?? "",
-                      secUid: sec, uid: data.str("user_id_str", "user_id") ?? "",
+        return DYUser(name: name.isEmpty ? "Tôi" : name,
+                      avatar: avatar, signature: "",
+                      secUid: sec, uid: uid,
                       followers: 0, following: 0, likes: 0, works: 0, ip: nil, cover: nil)
     }
 
@@ -165,7 +179,7 @@ final class TTBridge {
         var q: [String: String] = [:]
         if let secUid, !secUid.isEmpty { q["secUid"] = secUid }
         if let uniqueId, !uniqueId.isEmpty { q["uniqueId"] = uniqueId }
-        let j = try await TTWeb.shared.request("/api/user/detail/", query: q, fromPage: "profile")
+        let j = try await TTWeb.shared.request("/api/user/detail/", query: q, fromPage: "profile", attempts: 1)
         let info = j.obj("userInfo") ?? j
         if let u = TTParse.user(info) {
             let rel = info.obj("user")?.int("relation") ?? 0

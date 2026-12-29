@@ -113,11 +113,7 @@ public final class AweClient {
     /// Đề xuất (For You)
     public func recommended() async throws -> [Post] {
         try await wrap {
-            for _ in 0..<2 {
-                let items = try await TTBridge.shared.fetchFeed()
-                if !items.isEmpty { return items.map(Post.init) }
-            }
-            return []
+            try await TTBridge.shared.fetchFeed().map(Post.init)
         }
     }
 

@@ -89,12 +89,9 @@ final class FeedModel: Hashable {
         let m = FeedModel(posts: Resume.load()) { _ in
             // 接口会把看过的又给回来，去掉；整批都看过就再要一批
             var last: [Post] = []
-            for _ in 0..<4 {
+            for _ in 0..<2 {
                 last = try await client.recommended()
                 let fresh = last.filter { !Seen.contains($0) }
-                #if DEBUG
-                print("DDREC \(last.count) 条，没看过 \(fresh.count)：" + last.map { "\($0.id.suffix(6))/\(Int($0.duration))s" }.joined(separator: " "))
-                #endif
                 if !fresh.isEmpty { return (fresh, "more") }
             }
             return (last, "more")

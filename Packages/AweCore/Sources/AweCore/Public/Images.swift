@@ -17,7 +17,10 @@ public final class ImageStore: @unchecked Sendable {
         c.urlCache = URLCache(memoryCapacity: 0, diskCapacity: 120 * 1024 * 1024)
         c.requestCachePolicy = .returnCacheDataElseLoad
         c.httpMaximumConnectionsPerHost = 6
-        c.httpAdditionalHeaders = DYMedia.headers
+        c.httpAdditionalHeaders = [
+            "User-Agent": TTConfig.desktopUA,
+            "Referer": "https://www.tiktok.com/",
+        ]
         session = URLSession(configuration: c)
     }
 
