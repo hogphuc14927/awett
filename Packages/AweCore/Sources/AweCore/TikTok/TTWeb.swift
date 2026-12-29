@@ -69,6 +69,7 @@ final class TTWeb: NSObject, WKNavigationDelegate {
         cfg.allowsInlineMediaPlayback = true
         cfg.allowsPictureInPictureMediaPlayback = false
         cfg.userContentController.addUserScript(WKUserScript(source: Self.noMediaJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        cfg.userContentController.addUserScript(WKUserScript(source: Self.sniffJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let rules = Self.ruleList {
             cfg.userContentController.add(rules)
         } else if !Self.compiledRules {
@@ -206,6 +207,29 @@ final class TTWeb: NSObject, WKNavigationDelegate {
                 self.release()
             }
         }
+    }
+
+    /// Lấy danh sách video thật do chính trang TikTok vừa tải (đã ký chuẩn 100%, không cần tự gọi lại)
+    func drainCaptured(queue name: String) async -> [TTJSON] {
+        await waitReady()
+        let js = """
+        try {
+          const q = window.__ttQueues && window.__ttQueues[\(Self.jsString(name))];
+          if (!q || !q.length) return '';
+          const out = q.splice(0, q.length);
+          return JSON.stringify(out);
+        } catch (e) { return ''; }
+        """
+        guard let raw = (try? await web.evaluateJavaScript(js)) as? String, !raw.isEmpty,
+              let d = raw.data(using: .utf8),
+              let arr = (try? JSONSerialization.jsonObject(with: d)) as? [TTJSON] else { return [] }
+        return arr
+    }
+
+    private static func jsString(_ s: String) -> String {
+        let d = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data()
+        let arr = String(decoding: d, as: UTF8.self)
+        return String(arr.dropFirst().dropLast())
     }
 
     /// Đọc thông tin tài khoản hiện tại trực tiếp từ __UNIVERSAL_DATA_FOR_REHYDRATION__ (không tốn request mạng)
@@ -383,6 +407,54 @@ final class TTWeb: NSObject, WKNavigationDelegate {
       document.querySelectorAll('style,link[rel=stylesheet]').forEach(e => e.remove());
       return 'quiet';
     } catch (e) { return 'err ' + e; } })()
+    """#
+
+    /// Theo dõi thụ động phản hồi JSON từ chính trang TikTok (không chặn hay sửa request)
+    /// để tái sử dụng luôn dữ liệu For You / Following thật mà không bị lỗi chữ ký hay 429.
+    static let sniffJS = #"""
+    (() => {
+      if (window.__ttSniffed) return;
+      window.__ttSniffed = true;
+      window.__ttQueues = { recommend: [], follow: [] };
+      const save = (url, text) => {
+        if (!url || !text || text.length < 50) return;
+        let key = null;
+        if (url.includes('/api/recommend/item_list')) key = 'recommend';
+        else if (url.includes('/api/follow/item_list')) key = 'follow';
+        if (!key) return;
+        try {
+          const j = JSON.parse(text);
+          const list = j.itemList || j.item_list;
+          if (Array.isArray(list) && list.length) {
+            window.__ttQueues[key].push(...list);
+            if (window.__ttQueues[key].length > 80) window.__ttQueues[key].splice(0, window.__ttQueues[key].length - 80);
+          }
+        } catch (e) {}
+      };
+      const origFetch = window.fetch;
+      if (origFetch) {
+        window.fetch = function (...args) {
+          const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+          const p = origFetch.apply(this, args);
+          if (url.includes('/api/recommend/item_list') || url.includes('/api/follow/item_list')) {
+            p.then(r => { try { r.clone().text().then(t => save(url, t)); } catch (e) {} }).catch(() => {});
+          }
+          return p;
+        };
+      }
+      const origOpen = XMLHttpRequest.prototype.open;
+      const origSend = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (m, url, ...rest) {
+        this.__ttURL = typeof url === 'string' ? url : '';
+        return origOpen.call(this, m, url, ...rest);
+      };
+      XMLHttpRequest.prototype.send = function (...args) {
+        if (this.__ttURL && (this.__ttURL.includes('/api/recommend/item_list') || this.__ttURL.includes('/api/follow/item_list'))) {
+          this.addEventListener('load', () => { try { save(this.__ttURL, this.responseText); } catch (e) {} });
+        }
+        return origSend.apply(this, args);
+      };
+    })();
     """#
 
     /// Trang ẩn không được phát video / âm thanh

@@ -14,20 +14,28 @@ enum TTParse {
         let st2 = j.obj("statsV2") ?? [:]
         func stat(_ k: String, _ snake: String) -> Int { max(st.int(k, snake), st2.int(k)) }
 
-        // Bitrate các mức chất lượng
-        var gears: [DYAweme.Gear] = []
-        var bestPlay: String?
-        var bestRes = 0
+        // Bitrate các mức chất lượng: chọn độ phân giải cao nhất (1080p > 720p > 576p), sau đó bitrate cao nhất
+        struct Candidate { let res: Int; let bitrate: Int; let url: String }
+        var candidates: [Candidate] = []
         for b in v.arr("bitrateInfo", "bit_rate") {
             let pa = b.obj("PlayAddr", "play_addr") ?? [:]
             guard let u = TTJSONURL.first(pa) else { continue }
             let w = pa.int("Width", "width"), h = pa.int("Height", "height")
             let res = min(w, h) > 0 ? min(w, h) : 0
-            if res > 0 { gears.append(.init(res: res, url: u)) }
-            // Ưu tiên H.264 cho tương thích; H.265 vẫn chơi được trên iOS
-            if res > bestRes { bestRes = res; bestPlay = u }
+            let br = b.int("Bitrate", "bit_rate")
+            if res > 0 { candidates.append(Candidate(res: res, bitrate: br, url: u)) }
         }
-        let play = v.str("playAddr") ?? v.url("play_addr") ?? bestPlay ?? v.str("downloadAddr") ?? v.url("download_addr")
+        // Ưu tiên chất lượng cao nhất trước; giữ 1 URL tốt nhất cho mỗi mức độ phân giải
+        candidates.sort { a, b in a.res != b.res ? a.res > b.res : a.bitrate > b.bitrate }
+        var seenRes = Set<Int>()
+        let gears: [DYAweme.Gear] = candidates.compactMap { c in
+            guard seenRes.insert(c.res).inserted else { return nil }
+            return .init(res: c.res, url: c.url)
+        }
+        let bestPlay = candidates.first?.url
+        let saverPlay = candidates.reversed().first { $0.res >= 540 }?.url
+        let fallbackPlay = v.str("playAddr") ?? v.url("play_addr")
+        let play = bestPlay ?? fallbackPlay ?? v.str("downloadAddr") ?? v.url("download_addr")
 
         let images = (j.obj("imagePost", "image_post_info")?.arr("images") ?? []).compactMap {
             $0.url("imageURL", "display_image", "image_url")
@@ -50,6 +58,8 @@ enum TTParse {
                                                                         play: stat("playCount", "play_count")),
                         music: musicTitle, isCollect: j.bool("collected", "is_collected") ? 1 : 0)
         x.poster = v.url("originCover", "origin_cover", "cover")
+        x.playAlt = (fallbackPlay != play) ? fallbackPlay : nil
+        x.playSaver = (saverPlay != play) ? saverPlay : nil
         x.gears = gears.isEmpty ? nil : gears
         x.musicURL = m.url("playUrl", "play_url")
         x.musicID = m.str("id", "id_str")

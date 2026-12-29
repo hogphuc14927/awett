@@ -28,11 +28,23 @@ final class TTBridge {
 
     func fetchFeed() async throws -> [DYAweme] {
         refreshIndex += 1
-        let j = try await TTWeb.shared.request("/api/recommend/item_list/", query: [
+        // 1) Ưu tiên dùng ngay danh sách video For You thật mà trang TikTok đã tự tải (chữ ký chuẩn 100%)
+        let captured = await TTWeb.shared.drainCaptured(queue: "recommend").compactMap(TTParse.aweme).filter { $0.isAd != true }
+        if !captured.isEmpty {
+            AweClient.log("TTFEED captured recommend n=\(captured.count)")
+            return captured
+        }
+        // 2) Thử gọi trực tiếp recommend (1 lần, tránh 429)
+        if let j = try? await TTWeb.shared.request("/api/recommend/item_list/", query: [
             "count": "16",
             "pull_type": refreshIndex <= 1 ? "0" : "2",
-        ], fromPage: "fyp")
-        return TTParse.items(j, "itemList", "item_list").filter { $0.isAd != true }
+        ], fromPage: "fyp", attempts: 1) {
+            let items = TTParse.items(j, "itemList", "item_list").filter { $0.isAd != true }
+            if !items.isEmpty { return items }
+        }
+        // 3) Dự phòng sang /api/explore/item_list/ (đã xác thực chạy 200 ~400KB ổn định)
+        AweClient.log("TTFEED fallback explore")
+        return try await exploreFeed()
     }
 
     func exploreFeed(category: Int = 120) async throws -> [DYAweme] {
