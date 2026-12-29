@@ -6,14 +6,14 @@ import SwiftUI
 struct MeScreen: View {
     @Environment(AweClient.self) private var client
     @Environment(Router.self) private var router
-    @State private var kind: Library = .posts
-    @State private var lists: [Library: Paged<Post>] = [:]
-    @State private var resume = GridResume()
+    @State private var reloadToken = 0
 
     var body: some View {
         Group {
             switch client.session {
-            case .signedIn: content
+            case .signedIn:
+                TikTokWebPanel(url: TikTokWeb.profileURL, desktop: true, hideSidebar: true, reloadToken: reloadToken)
+                    .ignoresSafeArea(edges: .bottom)
             case .guest:
                 ContentUnavailableView {
                     Label("Chưa đăng nhập", systemImage: "person.crop.circle")
@@ -24,116 +24,36 @@ struct MeScreen: View {
             case .unknown: ProgressView()
             }
         }
+        .navigationTitle(client.me?.author.name ?? "Hồ sơ")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if client.session == .signedIn {
+                    Button("Tải lại", systemImage: "arrow.clockwise") { reloadToken += 1 }
+                }
                 Button("Tin nhắn", systemImage: "bubble") { router.open(.messages) }.badge(router.allUnread)
+                Button("Cài đặt", systemImage: "gearshape") { router.open(.settings) }
             }
         }
-        .onChange(of: client.generation) { lists = [:] }
-    }
-
-    private var content: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                if let me = client.me { ProfileHeader(profile: me) { settings } } else { ProgressView().padding(60) }
-                Picker("Mục", selection: $kind) { ForEach(Library.allCases, id: \.self) { Text($0.title).tag($0) } }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                PostGrid(list: list(kind), name: kind.title, resume: resume).id(kind)
-            }
-        }
-        .watchedJump(resume)
-        .refreshable {
-            await client.loadMe()
-            await list(kind).reload()
-        }
-        .task(id: kind) { if !list(kind).hasLoaded { await list(kind).loadMore() } }
-        // 启动时没拿到资料的话，进来再拿一次，不然一直转圈
-        .task { if client.me == nil { await client.loadMe() } }
-    }
-
-    /// 放在页面里：Duo 外屏右边那一栏放不下几个按钮
-    private var settings: some View {
-        Button("Cài đặt", systemImage: "gearshape") { router.open(.settings) }
-            .labelStyle(.iconOnly).fontWeight(.semibold).buttonStyle(.bordered).buttonBorderShape(.circle).foregroundStyle(.primary)
-    }
-
-    private func list(_ k: Library) -> Paged<Post> {
-        if let l = lists[k] { return l }
-        let l = Paged<Post> { try await AweClient.shared.library(k, $0) }
-        DispatchQueue.main.async { if lists[k] == nil { lists[k] = l } }
-        return l
+        .task { if client.session == .signedIn, client.me == nil { await client.loadMe() } }
     }
 }
 
 /// 别人的主页
 struct AuthorScreen: View {
     let author: Author
-    @Environment(AweClient.self) private var client
-    @Environment(Router.self) private var router
-    @State private var profile: Profile?
-    @State private var followed: Bool
-    @State private var list: Paged<Post>
-    @State private var resume = GridResume()
-
-    init(author: Author) {
-        self.author = author
-        _followed = State(initialValue: author.isFollowed)
-        _list = State(initialValue: Paged { try await AweClient.shared.posts(of: author, $0) })
-    }
+    @State private var reloadToken = 0
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ProfileHeader(profile: profile, fallback: author) {
-                    if !client.isMe(author) {
-                        Button("Nhắn tin", systemImage: "bubble") { message() }
-                            .labelStyle(.iconOnly).fontWeight(.semibold).buttonStyle(.bordered).buttonBorderShape(.circle).foregroundStyle(.primary)
-                        Button(followed ? "Đang follow" : "Follow") { toggle() }
-                            .font(.subheadline.weight(.semibold))
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .foregroundStyle(followed ? .secondary : .primary)
-                            .sensoryFeedback(.success, trigger: followed) { old, new in !old && new }
-                    }
+        TikTokWebPanel(url: TikTokWeb.authorURL(name: author.name), desktop: true, hideSidebar: true, reloadToken: reloadToken)
+            .ignoresSafeArea(edges: .bottom)
+            .navigationTitle(author.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Tải lại", systemImage: "arrow.clockwise") { reloadToken += 1 }
                 }
-                Text("Video \(profile?.works.short ?? "")").font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 10)
-                PostGrid(list: list, name: author.name, resume: resume)
             }
-        }
-        .watchedJump(resume)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Tải lại", systemImage: "arrow.clockwise") { Task { await refresh() } }
-            }
-        }
-        .task {
-            async let works: Void = list.loadMore()
-            do { profile = try await client.profile(author) } catch { router.handle(error) }
-            if client.session == .signedIn { followed = await client.isFollowing(author) }
-            await works
-        }
-    }
-
-    private func refresh() async {
-        async let works: Void = list.reload()
-        if let p = try? await client.profile(author) { profile = p }
-        if client.session == .signedIn { followed = await client.isFollowing(author) }
-        await works
-    }
-
-    private func message() {
-        guard client.session == .signedIn else { router.showsLogin = true; return }
-        router.open(.chat(Inbox.shared.conversation(with: profile?.author ?? author)))
-    }
-
-    private func toggle() {
-        guard client.session == .signedIn else { router.showsLogin = true; return }
-        let on = !followed
-        withAnimation(.snappy) { followed = on }
-        Task { do { try await client.setFollowed(author, on) } catch { withAnimation { followed = !on }; router.handle(error) } }
     }
 }
 

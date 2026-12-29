@@ -7,6 +7,7 @@ final class TTBridge {
     static let shared = TTBridge()
 
     var selfSecCache: String?
+    var selfUniqueId: String? { selfUniqueCache }
     private var selfUniqueCache: String?
     private var refreshIndex = 0
     private var followCache: [String: Bool] = [:]

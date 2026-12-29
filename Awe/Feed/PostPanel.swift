@@ -118,6 +118,9 @@ struct PostPanel: View {
     /// 拉到顶时右上角是系统的时间和电量，头一行让开它
     @State private var strip: CGFloat = 0
 
+    @State private var showsFullWeb = false
+    @State private var webReload = 0
+
     init(post: Post, model: FeedModel, isDocked: Bool = false, bottomGap: CGFloat? = nil, close: @escaping () -> Void) {
         self.isDocked = isDocked
         self.bottomGap = bottomGap
@@ -130,32 +133,46 @@ struct PostPanel: View {
     private func openAuthor(_ a: Author) { close(); router.open(.author(a)) }
 
     var body: some View {
-        ScrollViewReader { scroll in ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                PostHeader(post: post, model: feed, strip: strip, openAuthor: openAuthor) { close(); router.open(.settings) }
-                    .padding(.horizontal, 20).padding(.bottom, 14)
-                ForEach(model.items) { c in
-                    thread(c, scroll).id(c.id)
-                        .onAppear { if c.id == model.items.last?.id { Task { await model.loadMore() } } }
+        VStack(alignment: .leading, spacing: 0) {
+            PostHeader(post: post, model: feed, strip: strip, openAuthor: openAuthor) { close(); router.open(.settings) }
+                .padding(.horizontal, 20)
+                .padding(.top, 26)
+                .padding(.bottom, 8)
+            HStack(spacing: 12) {
+                Button { webReload += 1 } label: {
+                    Label("Tải lại", systemImage: "arrow.clockwise")
                 }
-                if model.isLoading { ProgressView().frame(maxWidth: .infinity).padding(24) }
-                if model.items.isEmpty, model.hasLoaded, !model.isLoading { empty.padding(.top, 20) }
+                Spacer()
+                Button { showsFullWeb = true } label: {
+                    Label("Mở đầy đủ", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
             }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+            .padding(.horizontal, 20)
             .padding(.bottom, 8)
-        }}
-        .contentMargins(.top, 28, for: .scrollContent)
-        .scrollDismissesKeyboard(.interactively)
-        .scrollEdgeEffectStyle(.soft, for: .all)
-        .safeAreaBar(edge: .bottom) { composer }
-        // Duo 外屏右侧的系统栏只在上半截，面板里不用给它让位；底下也一直铺到面板边上
+            Divider().opacity(0.25)
+            TikTokWebPanel(url: post.webURL, desktop: true, hideSidebar: true, focusComments: true, reloadToken: webReload)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
         .ignoresSafeArea(.container, edges: isDocked ? [] : [.horizontal, .bottom])
         .onGeometryChange(for: CGFloat.self) { !isDocked && $0.frame(in: .global).minY < 120 ? $0.safeAreaInsets.trailing : 0 } action: { new in
             withAnimation(.smooth(duration: 0.25)) { strip = new }
         }
-        .onAppear { client.warmUp() }
-        .task(id: post.id) {
-            if model.post.id != post.id { model = CommentsModel(post); target = nil; draft.clear(); attachment = nil }
-            await model.loadMore()
+        .sheet(isPresented: $showsFullWeb) {
+            NavigationStack {
+                TikTokWebPanel(url: post.webURL, desktop: true, hideSidebar: true, focusComments: false)
+                    .ignoresSafeArea(edges: .bottom)
+                    .navigationTitle("TikTok Web")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Đóng", systemImage: "xmark") { showsFullWeb = false }
+                        }
+                    }
+            }
+            .preferredColorScheme(.dark)
         }
         .fullScreenCover(item: $picture) { PictureViewer(url: $0.full ?? $0.thumb) }
         .hostsLogin()

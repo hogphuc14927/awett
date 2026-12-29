@@ -56,9 +56,41 @@ struct WallScreen: View {
     @ViewBuilder private func page(_ s: Stream) -> some View {
         switch s {
         case .recommended: Wall(model: router.recommended, zoom: zoom)
-        case .following: Wall(model: router.following, zoom: zoom)
+        case .following: FollowingWebPage()
         case .nearby: Wall(model: router.nearby, zoom: zoom)
         case .live: LiveGrid(isFront: router.stream == .live && router.path.isEmpty)
+        }
+    }
+}
+
+/// Đang follow: dùng TikTok Web đã dọn giao diện tối để xem đúng danh sách người bạn đang theo dõi.
+private struct FollowingWebPage: View {
+    @Environment(AweClient.self) private var client
+    @Environment(Router.self) private var router
+    @State private var reloadToken = 0
+
+    var body: some View {
+        if client.session == .guest {
+            ContentUnavailableView {
+                Label("Đăng nhập để xem mục Đang follow", systemImage: "person.2")
+            } actions: {
+                Button("Đăng nhập") { router.showsLogin = true }.buttonStyle(.glass)
+            }
+        } else {
+            ZStack(alignment: .bottomTrailing) {
+                TikTokWebPanel(url: TikTokWeb.followingURL, desktop: true, hideSidebar: true, reloadToken: reloadToken)
+                    .ignoresSafeArea(edges: .bottom)
+                Button { reloadToken += 1 } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 40, height: 40)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular, in: .circle)
+                .padding(.trailing, 16)
+                .padding(.bottom, 20)
+                .accessibilityLabel("Tải lại Đang follow")
+            }
         }
     }
 }
