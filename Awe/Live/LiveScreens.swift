@@ -27,8 +27,8 @@ struct LiveGrid: View {
         .overlay {
             if rooms.isEmpty {
                 if let error {
-                    ContentUnavailableView { Label("无法加载直播", systemImage: "wifi.exclamationmark") } description: { Text(error) } actions: {
-                        Button("重试") { Task { await load(reset: true) } }.buttonStyle(.glass)
+                    ContentUnavailableView { Label("Không thể tải LIVE", systemImage: "wifi.exclamationmark") } description: { Text(error) } actions: {
+                        Button("Thử lại") { Task { await load(reset: true) } }.buttonStyle(.glass)
                     }
                 } else { ProgressView().controlSize(.large) }
             }

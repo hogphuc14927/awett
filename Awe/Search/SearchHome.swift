@@ -207,7 +207,7 @@ private struct HotBoards: View {
                     ForEach(list) { t in Button { open(t) } label: { HotRow(topic: t) }.buttonStyle(.plain) }
                 }
             } else if hasFailed {
-                Button("重试") { Task { await load() } }.buttonStyle(.glass).frame(maxWidth: .infinity, minHeight: 160)
+                Button("Thử lại") { Task { await load() } }.buttonStyle(.glass).frame(maxWidth: .infinity, minHeight: 160)
             } else { ProgressView().frame(maxWidth: .infinity, minHeight: 160) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

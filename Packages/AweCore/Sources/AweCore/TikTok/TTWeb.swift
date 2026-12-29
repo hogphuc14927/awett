@@ -252,6 +252,25 @@ final class TTWeb: NSObject, WKNavigationDelegate {
         return j
     }
 
+    /// Gọi trực tiếp bằng URLSession (không bị CORS như fetch trong WKWebView, dùng cho webcast.tiktok.com).
+    func directGET(_ urlString: String, query: [String: String] = [:]) async throws -> TTJSON {
+        guard var comp = URLComponents(string: urlString) else { throw TTError.empty }
+        var items = comp.queryItems ?? []
+        for (k, v) in query { items.append(URLQueryItem(name: k, value: v)) }
+        comp.queryItems = items
+        guard let url = comp.url else { throw TTError.empty }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue(TTConfig.desktopUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://www.tiktok.com/", forHTTPHeaderField: "Referer")
+        if !TTSession.mediaCookie.isEmpty { req.setValue(TTSession.mediaCookie, forHTTPHeaderField: "Cookie") }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        AweClient.log("TTDIRECT \(url.host ?? "")\(url.path) http=\(status) len=\(data.count)")
+        guard status == 200 else { throw TTError.http(status) }
+        guard !data.isEmpty, let json = (try? JSONSerialization.jsonObject(with: data)) as? TTJSON else { throw TTError.empty }
+        return json
+    }
+
     /// Gửi một request từ trong trang TikTok, trả về JSON đã giải mã.
     func request(_ path: String, method: String = "GET", query: [String: String] = [:], form: [String: String]? = nil,
                  fromPage: String = "fyp", attempts: Int = 2) async throws -> TTJSON {

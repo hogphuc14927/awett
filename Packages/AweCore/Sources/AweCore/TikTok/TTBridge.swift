@@ -283,23 +283,29 @@ final class TTBridge {
         }
     }
 
-    // MARK: TikTok LIVE
+    // MARK: TikTok LIVE (dùng URLSession trực tiếp để không bị CORS webcast.tiktok.com)
 
     func liveRooms() async throws -> [DYLiveRoom] {
-        let j = try await TTWeb.shared.request("https://webcast.tiktok.com/webcast/feed/", query: [
+        let j = try await TTWeb.shared.directGET("https://webcast.tiktok.com/webcast/feed/", query: [
+            "aid": "1988",
+            "app_name": "tiktok_web",
             "channel_id": "1111006",
             "content_type": "0",
+            "device_platform": "web_pc",
             "req_from": "pc_web_suggested",
-        ], fromPage: "live")
+        ])
         return j.arr("data").compactMap { ($0.obj("data") ?? $0) }.compactMap(TTParse.liveRoom)
     }
 
     func followedLiveRooms() async -> [DYLiveRoom] {
-        guard let j = try? await TTWeb.shared.request("https://webcast.tiktok.com/webcast/feed/", query: [
+        guard let j = try? await TTWeb.shared.directGET("https://webcast.tiktok.com/webcast/feed/", query: [
+            "aid": "1988",
+            "app_name": "tiktok_web",
             "channel_id": "1111006",
             "content_type": "0",
+            "device_platform": "web_pc",
             "req_from": "pc_web_following",
-        ], fromPage: "live", attempts: 1) else { return [] }
+        ]) else { return [] }
         return j.arr("data").compactMap { ($0.obj("data") ?? $0) }.compactMap(TTParse.liveRoom)
     }
 

@@ -172,8 +172,8 @@ struct PostGrid: View {
                     Button("登录") { router.showsLogin = true }.buttonStyle(.glass)
                 }
             } else {
-                ContentUnavailableView { Label("无法加载", systemImage: "wifi.exclamationmark") } description: { Text(e.localizedDescription) } actions: {
-                    Button("重试") { Task { await list.retry() } }.buttonStyle(.glass)
+                ContentUnavailableView { Label("Không thể tải", systemImage: "wifi.exclamationmark") } description: { Text(e.localizedDescription) } actions: {
+                    Button("Thử lại") { Task { await list.retry() } }.buttonStyle(.glass)
                 }
             }
         } else if list.hasLoaded, !list.isLoading {

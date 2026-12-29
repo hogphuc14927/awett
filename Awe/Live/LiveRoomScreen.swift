@@ -232,7 +232,7 @@ private struct LivePage: View {
                 ContentUnavailableView("直播已结束", systemImage: "play.slash")
             } else if let e = player.error {
                 ContentUnavailableView { Label("无法播放", systemImage: "play.slash") } description: { Text(e) } actions: {
-                    Button("重试") { Task { await player.open(room) } }.buttonStyle(.glass)
+                    Button("Thử lại") { Task { await player.open(room) } }.buttonStyle(.glass)
                 }
             } else if player.isWaiting { ProgressView().controlSize(.large) }
             if flies, !isClear { FlyingChat(chat: chat, topInset: 64, right: 0) }
