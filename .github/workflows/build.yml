@@ -1,0 +1,61 @@
+name: Build TikTok IPA
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", ".github/ISSUE_TEMPLATE/**", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", ".github/ISSUE_TEMPLATE/**", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Chọn Xcode mới nhất trên runner
+        run: |
+          LATEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Using $LATEST"
+          sudo xcode-select -s "$LATEST"
+          xcodebuild -version
+
+      - name: Cài XcodeGen
+        run: brew install xcodegen
+
+      - name: Build IPA chưa ký
+        run: scripts/build-ipa.sh
+
+      - name: Tải lên Artifact IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AweTikTok-IPA
+          path: build/AweTikTok.ipa
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: AweTikTok-IPA
+      - name: Tạo GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" AweTikTok.ipa --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
