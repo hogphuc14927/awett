@@ -64,7 +64,8 @@ struct WallScreen: View {
 }
 
 /// Đang follow: dùng TikTok Web đã dọn giao diện tối để xem đúng danh sách người bạn đang theo dõi.
-private struct FollowingWebPage: View {
+struct FollowingWebPage: View {
+    var topInset: CGFloat = 0
     @Environment(AweClient.self) private var client
     @Environment(Router.self) private var router
     @State private var reloadToken = 0
@@ -79,6 +80,7 @@ private struct FollowingWebPage: View {
         } else {
             ZStack(alignment: .bottomTrailing) {
                 TikTokWebPanel(url: TikTokWeb.followingURL, desktop: true, hideSidebar: true, reloadToken: reloadToken)
+                    .padding(.top, topInset)
                     .ignoresSafeArea(edges: .bottom)
                 Button { reloadToken += 1 } label: {
                     Image(systemName: "arrow.clockwise")

@@ -100,11 +100,14 @@ struct WatchScreen: View {
                               onExitClean: { withAnimation(Self.shrink) { isClean = false; isZoomed = false } },
                               topGap: showsChannels ? 50 : 0)
                 }
-                if !model.posts.isEmpty {
+                let isWebStream = isMain && (router.stream == .following || router.stream == .live)
+                if !model.posts.isEmpty && !isWebStream {
                     HeartLayer(hearts: hearts)
                 }
-                FeedPlaceholder(model: model)
-                if fold == nil, let post = model.current {
+                if !isWebStream {
+                    FeedPlaceholder(model: model)
+                }
+                if fold == nil, !isWebStream, let post = model.current {
                     let box = CGSize(width: width, height: full)
                     let media = FeedCell.mediaSize(post, in: box, strip: rail).width
                     // 画面铺到系统栏底下时，玻璃条也跟着放宽；那一栏只占上半截
@@ -348,10 +351,18 @@ struct WatchScreen: View {
                         let m = router.model(s)
                         ZStack {
                             Color(AmbientView.base).onTapGesture { showsTools = false }
-                            if !m.posts.isEmpty { page(m, s == router.stream) } else if s != router.stream { ProgressView().controlSize(.large) }
+                            if s == .following {
+                                FollowingWebPage(topInset: 56)
+                            } else if s == .live {
+                                LiveGrid(isFront: isFront && router.stream == .live, topInset: 56)
+                            } else if !m.posts.isEmpty {
+                                page(m, s == router.stream)
+                            } else if s != router.stream {
+                                ProgressView().controlSize(.large)
+                            }
                         }
                         .containerRelativeFrame([.horizontal, .vertical])
-                        .task { await m.loadIfNeeded() }
+                        .task { if s != .following && s != .live { await m.loadIfNeeded() } }
                     }
                 }
                 .scrollTargetLayout()
