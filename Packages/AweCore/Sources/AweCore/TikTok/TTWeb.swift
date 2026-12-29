@@ -79,8 +79,8 @@ final class TTWeb: NSObject, WKNavigationDelegate {
                 self?.webIfLoaded?.configuration.userContentController.add(list)
             }
         }
-        // Giữ khung nhỏ để WebKit tốn ít bộ nhớ đồ hoạ nhất có thể
-        let w = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 240), configuration: cfg)
+        // Giữ kích thước hợp lệ nhưng nằm sau UI chính, không nhận chạm
+        let w = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), configuration: cfg)
         w.customUserAgent = TTConfig.desktopUA
         w.navigationDelegate = self
         webIfLoaded = w
@@ -89,14 +89,15 @@ final class TTWeb: NSObject, WKNavigationDelegate {
         return w
     }
 
-    /// Chặn tải ảnh, video, font, stylesheet trong trang ký ẩn để tránh giật lag và ngốn RAM
+    /// Chỉ chặn tải luồng media (video/audio) trong trang ký ẩn để không phát nền tốn CPU/RAM,
+    /// giữ nguyên DOM/CSS/font để webmssdk của TikTok ký X-Bogus / X-Gnarly hợp lệ.
     private static func compileRules(_ done: @escaping @MainActor (WKContentRuleList?) -> Void) {
         let json = """
         [
-          {"trigger":{"url-filter":".*","resource-type":["image","media","font","style-sheet"]},"action":{"type":"block"}}
+          {"trigger":{"url-filter":".*","resource-type":["media"]},"action":{"type":"block"}}
         ]
         """
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "tt.signer.lean", encodedContentRuleList: json) { list, _ in
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "tt.signer.nomedia", encodedContentRuleList: json) { list, _ in
             Task { @MainActor in done(list) }
         }
     }
@@ -137,26 +138,29 @@ final class TTWeb: NSObject, WKNavigationDelegate {
         let currentGen = gen
         Task { @MainActor [weak self] in
             guard let self else { return }
-            // Chờ SDK bảo mật móc vào XHR/fetch (tối đa 5 giây), sau đó dọn sạch DOM để giảm CPU
-            let hooked = await self.waitHooks(seconds: 5, gen: currentGen)
+            // Chờ SDK bảo mật webmssdk (byted_acrawler + msToken / hook) khởi tạo xong;
+            // KHÔNG xoá DOM/CSS vì TikTok kiểm tra fingerprint DOM khi ký X-Bogus/X-Gnarly.
+            let state = await self.waitHooks(seconds: 6, gen: currentGen)
             guard self.gen == currentGen else { return }
             self.loading = false
             self.ready = true
             self.release()
-            let quiet = (try? await self.webIfLoaded?.evaluateJavaScript(Self.quietPageJS)) as? String ?? "nil"
-            AweClient.log("TTPAGE ready hooked=\(hooked) quiet=\(quiet)")
+            AweClient.log("TTPAGE ready \(state)")
         }
     }
 
-    private func waitHooks(seconds: Double, gen targetGen: Int) async -> Bool {
+    private func waitHooks(seconds: Double, gen targetGen: Int) async -> String {
         let deadline = Date().addingTimeInterval(seconds)
-        let js = #"(() => { const n = f => { try { return !/native code/.test(f().toString()) } catch (e) { return false } }; return (n(() => XMLHttpRequest.prototype.send) || n(() => window.fetch)) ? 1 : 0; })()"#
+        let js = #"(() => { const n = f => { try { return !/native code/.test(f().toString()) ? 1 : 0 } catch (e) { return 0 } }; const a = typeof window.byted_acrawler !== 'undefined' ? 1 : 0; const ms = (document.cookie || '').includes('msToken=') ? 1 : 0; const x = n(() => XMLHttpRequest.prototype.send); const f = n(() => window.fetch); return 'a' + a + 'x' + x + 'f' + f + 'm' + ms; })()"#
+        var last = "a0x0f0m0"
         while Date() < deadline, gen == targetGen {
-            let ok = (try? await webIfLoaded?.evaluateJavaScript(js)) as? Int ?? 0
-            if ok == 1 { return true }
-            try? await Task.sleep(for: .milliseconds(250))
+            last = (try? await webIfLoaded?.evaluateJavaScript(js)) as? String ?? last
+            if last.contains("a1") && (last.contains("x1") || last.contains("f1")) {
+                return last
+            }
+            try? await Task.sleep(for: .milliseconds(300))
         }
-        return false
+        return last
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
@@ -243,7 +247,11 @@ final class TTWeb: NSObject, WKNavigationDelegate {
                 }
                 let status = (env["s"] as? Int) ?? (env["s"] as? NSNumber)?.intValue ?? 0
                 let text = env["b"] as? String ?? ""
-                AweClient.log("TTAPI \(path) http=\(status) len=\(text.count)")
+                let sample = text.count > 0 && text.count < 120 ? " body=\(text.replacingOccurrences(of: "\n", with: " "))" : ""
+                AweClient.log("TTAPI \(path) http=\(status) len=\(text.count)\(sample)")
+                if status == 429 {
+                    throw TTError.api(429, "TikTok tạm giới hạn tốc độ (429), vui lòng chờ vài giây rồi thử lại")
+                }
                 guard status == 200 else { throw TTError.http(status) }
                 guard !text.isEmpty, let td = text.data(using: .utf8),
                       let json = (try? JSONSerialization.jsonObject(with: td)) as? TTJSON else {
@@ -256,7 +264,6 @@ final class TTWeb: NSObject, WKNavigationDelegate {
                 switch e {
                 case .needsLogin, .api, .verify: throw e
                 case .empty where attempt == 0 && attempts > 1:
-                    // Không nạp lại trang bừa bãi nếu vừa nạp xong (tránh vòng lặp reload làm treo app)
                     reloadIfAllowed()
                 default: break
                 }
@@ -321,18 +328,36 @@ final class TTWeb: NSObject, WKNavigationDelegate {
     for (const [k, v] of Object.entries(common)) if (!u.searchParams.has(k)) u.searchParams.set(k, v);
     for (const [k, v] of Object.entries(query || {})) u.searchParams.set(k, v);
     const ms = ck('msToken'); if (ms && !u.searchParams.has('msToken')) u.searchParams.set('msToken', ms);
-    return await new Promise((resolve) => {
-      const x = new XMLHttpRequest();
-      x.open(method, u.toString(), true);
-      x.withCredentials = true;
-      x.timeout = 12000;
-      if (method !== 'GET') x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
-      const done = (s, b) => resolve(JSON.stringify({ s, b }));
-      x.onload = () => done(x.status, x.responseText || '');
-      x.onerror = () => done(0, '');
-      x.ontimeout = () => done(-1, '');
-      x.send(method === 'GET' ? null : (form || ''));
-    });
+    const vfp = ck('s_v_web_id'); if (vfp && !u.searchParams.has('verifyFp')) u.searchParams.set('verifyFp', vfp);
+    if (!u.searchParams.has('data_collection_enabled')) u.searchParams.set('data_collection_enabled', 'true');
+    if (!u.searchParams.has('user_is_login')) u.searchParams.set('user_is_login', ck('sessionid') ? 'true' : 'false');
+    // Ưu tiên fetch() (webmssdk ký X-Bogus / X-Gnarly ổn định nhất trên fetch); nếu lỗi mạng thì trả về để Swift xử lý
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      const opts = { method, credentials: 'include', signal: ctrl.signal };
+      if (method !== 'GET') {
+        opts.headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
+        opts.body = form || '';
+      }
+      const res = await fetch(u.toString(), opts);
+      clearTimeout(timer);
+      const text = await res.text();
+      return JSON.stringify({ s: res.status, b: text || '' });
+    } catch (err) {
+      return await new Promise((resolve) => {
+        const x = new XMLHttpRequest();
+        x.open(method, u.toString(), true);
+        x.withCredentials = true;
+        x.timeout = 12000;
+        if (method !== 'GET') x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+        const done = (s, b) => resolve(JSON.stringify({ s, b }));
+        x.onload = () => done(x.status, x.responseText || '');
+        x.onerror = () => done(0, '');
+        x.ontimeout = () => done(-1, '');
+        x.send(method === 'GET' ? null : (form || ''));
+      });
+    }
     """#
 
     /// Dọn sạch DOM + stylesheet sau khi SDK ký đã gắn, tránh WebContent ăn CPU/RAM gây giật lag

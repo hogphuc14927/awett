@@ -88,13 +88,9 @@ final class FeedModel: Hashable {
         // 推荐没有游标，每次请求都是新的一批
         let m = FeedModel(posts: Resume.load()) { _ in
             // 接口会把看过的又给回来，去掉；整批都看过就再要一批
-            var last: [Post] = []
-            for _ in 0..<2 {
-                last = try await client.recommended()
-                let fresh = last.filter { !Seen.contains($0) }
-                if !fresh.isEmpty { return (fresh, "more") }
-            }
-            return (last, "more")
+            let last = try await client.recommended()
+            let fresh = last.filter { !Seen.contains($0) }
+            return (fresh.isEmpty ? last : fresh, "more")
         }
         m.resumes = true
         return m
